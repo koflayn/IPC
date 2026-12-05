@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Actualización por IPC</title>
+<style>
+:root{--bg:#f3f5f2;--card:#fff;--ink:#17231c;--mut:#5d6b63;--acc:#1f6f4a;--line:#d5dcd7}
+@media (prefers-color-scheme:dark){:root{--bg:#121a16;--card:#1b2620;--ink:#e8efe9;--mut:#9aa9a0;--acc:#5fc08f;--line:#2f3d35}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif;padding:16px}
+main{max-width:460px;margin:0 auto}
+h1{font-size:1.4rem;margin:8px 0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+label{display:block;font-size:.9rem;color:var(--mut);margin:12px 0 4px}
+label:first-child{margin-top:0}
+input,select{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px}
+input:focus-visible,select:focus-visible{outline:2px solid var(--acc)}
+.row{display:grid;grid-template-columns:1.4fr 1fr;gap:8px}
+#res{margin-top:16px;border-top:1px solid var(--line);padding-top:16px}
+#monto-final{font-size:2rem;font-weight:700;color:var(--acc);word-break:break-all}
+.det{color:var(--mut);font-size:.9rem;margin-top:6px}
+#estado{font-size:.85rem;color:var(--mut);margin-top:12px}
+.err{color:#b3261e}
+</style>
+</head>
+<body>
+<main>
+<h1>Actualización por IPC</h1>
+<div class="card">
+  <label for="monto">Monto a actualizar ($)</label>
+  <input id="monto" type="text" inputmode="decimal" placeholder="100000" value="100000">
+  <label>Desde</label>
+  <div class="row"><select id="d-mes" aria-label="Mes de inicio"></select><select id="d-anio" aria-label="Año de inicio"></select></div>
+  <label>Hasta</label>
+  <div class="row"><select id="h-mes" aria-label="Mes final"></select><select id="h-anio" aria-label="Año final"></select></div>
+  <div id="res" hidden>
+    <div class="det">Monto actualizado</div>
+    <div id="monto-final"></div>
+    <div class="det" id="det"></div>
+  </div>
+  <div id="estado">Cargando datos del INDEC…</div>
+</div>
+</main>
+<script>
+var URLS=["https://apis.datos.gob.ar/series/api/series/?ids=148.3_INIVELNAL_DICI_M_26&format=json&limit=1000",
+"https://apis.datos.gob.ar/series/api/series/?ids=145.3_INGNACNAL_DICI_M_15&format=json&limit=1000"];
+var CLAVE="ipc_cache_v2";
+var MESES=["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
+var idx={};
+var $=function(i){return document.getElementById(i)};
+
+// Los desplegables se arman siempre, aunque falle la carga de datos
+function armarSelectores(){
+  var hoy=new Date(), anios=[];
+  for(var a=2016;a<=hoy.getFullYear();a++)anios.push(a);
+  ["d","h"].forEach(function(p){
+    $(p+"-mes").innerHTML=MESES.map(function(m,i){return '<option value="'+(i+1)+'">'+m+'</option>'}).join("");
+    $(p+"-anio").innerHTML=anios.map(function(a){return '<option value="'+a+'">'+a+'</option>'}).join("");
+  });
+  $("h-anio").value=hoy.getFullYear();$("h-mes").value=hoy.getMonth()+1;
+  $("d-anio").value=hoy.getFullYear()-1;$("d-mes").value=hoy.getMonth()+1;
+}
+function cargarDatos(filas){
+  idx={};
+  filas.forEach(function(f){
+    if(f[1]===null||f[1]===undefined)return;
+    var p=String(f[0]).split("-");
+    idx[p[0]+"-"+parseInt(p[1],10)]=f[1];
+  });
+}
+function ultimo(){
+  var k=Object.keys(idx).map(function(s){var p=s.split("-");return [+p[0],+p[1]]});
+  k.sort(function(a,b){return a[0]-b[0]||a[1]-b[1]});
+  return k[k.length-1];
+}
+function pesos(n){return "$ "+n.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}
+function parseMonto(s){
+  s=s.trim().replace(/\s|\$/g,"");
+  if(s.indexOf(",")>=0) s=s.replace(/\./g,"").replace(",",".");
+  else if((s.match(/\./g)||[]).length>1) s=s.replace(/\./g,"");
+  return parseFloat(s);
+}
+function calcular(){
+  var m=parseMonto($("monto").value), res=$("res");
+  if(!Object.keys(idx).length)return;
+  var kd=$("d-anio").value+"-"+$("d-mes").value, kh=$("h-anio").value+"-"+$("h-mes").value;
+  res.hidden=false;
+  if(isNaN(m)){$("monto-final").textContent="—";$("det").textContent="Ingresá un monto válido.";return}
+  if(idx[kd]===undefined||idx[kh]===undefined){
+    $("monto-final").textContent="—";
+    $("det").textContent="Todavía no hay dato de IPC para uno de los meses elegidos.";return;
+  }
+  var f=idx[kh]/idx[kd];
+  $("monto-final").textContent=pesos(m*f);
+  $("det").innerHTML="Variación acumulada: <b>"+((f-1)*100).toLocaleString("es-AR",{maximumFractionDigits:2})+"%</b><br>Coeficiente: "+f.toLocaleString("es-AR",{minimumFractionDigits:4,maximumFractionDigits:4})+(f<1?"<br>El período elegido es inverso: el monto se desactualiza.":"");
+}
+function iniciar(filas,origen){
+  cargarDatos(filas);
+  var u=ultimo();
+  $("h-anio").value=u[0];$("h-mes").value=u[1];
+  var d=new Date(u[0],u[1]-13,1);
+  $("d-anio").value=d.getFullYear();$("d-mes").value=d.getMonth()+1;
+  $("estado").className="";
+  $("estado").textContent="IPC nacional nivel general (INDEC). Último dato: "+MESES[u[1]-1]+" "+u[0]+(origen?" · "+origen:"");
+  calcular();
+}
+armarSelectores();
+["monto","d-mes","d-anio","h-mes","h-anio"].forEach(function(i){
+  $(i).addEventListener("input",calcular);$(i).addEventListener("change",calcular);
+});
+
+function pedir(n,motivo){
+  if(n>=URLS.length)return Promise.reject(motivo);
+  return fetch(URLS[n]).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.json()})
+  .then(function(j){if(!j.data||!j.data.length)throw new Error("respuesta vacía");return j.data})
+  .catch(function(e){return pedir(n+1,e.message)});
+}
+pedir(0,"").then(function(d){
+  try{localStorage.setItem(CLAVE,JSON.stringify(d))}catch(e){}
+  iniciar(d,"");
+}).catch(function(motivo){
+  var c=null;try{c=JSON.parse(localStorage.getItem(CLAVE))}catch(e){}
+  if(c){iniciar(c,"sin conexión, usando datos guardados");}
+  else{$("estado").className="err";$("estado").textContent="No se pudieron cargar los datos del INDEC ("+motivo+"). Revisá tu conexión y recargá la página.";}
+});
+</script>
+</body>
+</html>
